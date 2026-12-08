@@ -15,9 +15,3 @@
 4. **メジャー繰り上げ時の自動シフト**
    - `versions/latest.txt` のメジャーバージョンが上がった際、ワークフローが自動で `versions/prev.txt` と `renovate.json` の `allowedVersions` を旧メジャーへ繰り上げます。
 
-## リポジトリ初期設定（GitHub 上）
-
-- **Settings → General → Pull Requests**: `Allow auto-merge` を有効化（Renovate の `platformAutomerge` 用）
-- **Settings → Actions → General → Workflow permissions**: `Read and write permissions` を有効化（GitHub Release 作成・メジャー繰り上げコミット用）
-- **Branch protection / Ruleset (`main`)**: `build` ジョブを必須ステータスチェックに設定（任意）
-- **Renovate**: [Mend Renovate App](https://github.com/apps/renovate) をリポジトリにインストールして自動追従（またはセルフホスト Renovate）
