@@ -124,7 +124,7 @@ jobs:
       # PR 時: ローカルにロードしてビルド検証＆スモークテスト（GHCR へは push しない）
       - name: Build and test main image (PR)
         if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: ${{ matrix.platform }}
@@ -135,7 +135,7 @@ jobs:
 
       - name: Build and test streaming image (PR)
         if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./streaming/Dockerfile
@@ -164,7 +164,7 @@ jobs:
       - name: Build and push main image by digest (${{ matrix.arch }})
         if: github.event_name != 'pull_request'
         id: build-main
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: ${{ matrix.platform }}
@@ -175,7 +175,7 @@ jobs:
       - name: Build and push streaming image by digest (${{ matrix.arch }})
         if: github.event_name != 'pull_request'
         id: build-streaming
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./streaming/Dockerfile
