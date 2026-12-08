@@ -103,13 +103,14 @@ jobs:
       fail-fast: false
       matrix:
         tag: ${{ fromJson(needs.prepare.outputs.targets) }}
+        arch: [amd64, arm64]
         include:
-          - platform: linux/amd64
+          - arch: amd64
+            platform: linux/amd64
             runner: ubuntu-latest
-            arch: amd64
-          - platform: linux/arm64
+          - arch: arm64
+            platform: linux/arm64
             runner: ubuntu-24.04-arm
-            arch: arm64
 
     steps:
       - name: Checkout upstream kmyblue at ${{ matrix.tag }}
