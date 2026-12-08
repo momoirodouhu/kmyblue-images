@@ -306,6 +306,9 @@ jobs:
               done
             fi
 
+            # GitHub メンション(@username)による通知・Contributors誤掲載を防ぐためバッククォートでエスケープ
+            python3 -c 'import re, sys; p=sys.argv[1]; t=open(p,encoding="utf-8").read(); s=re.sub(r"(?<![A-Za-z0-9_.`])@([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*)", r"`@\1`", t); open(p,"w",encoding="utf-8").write(s)' "$NOTES_FILE"
+
             LATEST_FLAG="--latest=false"
             if [ "$TAG" = "$LATEST_UPSTREAM_TAG" ]; then
               LATEST_FLAG="--latest"
