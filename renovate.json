@@ -41,7 +41,7 @@
       "automerge": true
     },
     {
-      "description": "1つ前のメジャー系統を追従（メジャー繰り上げ時にワークフローが allowedVersions を自動更新）",
+      "description": "1つ前のメジャー系統のみ許可（メジャー繰り上げ時にワークフローが allowedVersions を自動更新）",
       "matchFileNames": [
         "versions/prev.txt"
       ],
@@ -51,7 +51,19 @@
       "matchPackageNames": [
         "kmycode/mastodon"
       ],
-      "allowedVersions": "/^kb25\\./",
+      "allowedVersions": "/^kb25\\./"
+    },
+    {
+      "description": "1つ前のメジャー系統の更新を自動マージ",
+      "matchFileNames": [
+        "versions/prev.txt"
+      ],
+      "matchDatasources": [
+        "github-releases"
+      ],
+      "matchPackageNames": [
+        "kmycode/mastodon"
+      ],
       "matchUpdateTypes": [
         "minor",
         "patch"

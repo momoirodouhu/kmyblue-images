@@ -332,7 +332,7 @@ jobs:
           NEW_REGEX="/^kb${OLD_MAJOR}\\./"
           jq --arg regex "$NEW_REGEX" '
             .packageRules |= map(
-              if (.matchFileNames // [] | index("versions/prev.txt")) then
+              if ((.matchFileNames // [] | index("versions/prev.txt")) and has("allowedVersions")) then
                 .allowedVersions = $regex
               else
                 .
