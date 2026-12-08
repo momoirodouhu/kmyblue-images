@@ -65,7 +65,7 @@ jobs:
             TARGETS_JSON=$(jq -nc --arg t "${{ inputs.tag_name }}" '[$t]')
           elif [ "${{ github.event_name }}" = "pull_request" ]; then
             CHANGED_FILES=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'versions/*.txt')
-            TARGETS_JSON=$(for f in $CHANGED_FILES; do [ -f "$f" ] && tr -d '[:space:]' < "$f" && echo ""; done | jq -R . | jq -s 'map(select(length > 0)) | unique')
+            TARGETS_JSON=$(for f in $CHANGED_FILES; do [ -f "$f" ] && tr -d '[:space:]' < "$f" && echo ""; done | jq -R . | jq -sc 'map(select(length > 0)) | unique')
           else
             if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
               CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD -- 'versions/*.txt')
@@ -83,7 +83,7 @@ jobs:
             else
               CHANGED_FILES=$(ls versions/*.txt 2>/dev/null || true)
             fi
-            TARGETS_JSON=$(for f in $CHANGED_FILES; do [ -f "$f" ] && tr -d '[:space:]' < "$f" && echo ""; done | jq -R . | jq -s 'map(select(length > 0)) | unique')
+            TARGETS_JSON=$(for f in $CHANGED_FILES; do [ -f "$f" ] && tr -d '[:space:]' < "$f" && echo ""; done | jq -R . | jq -sc 'map(select(length > 0)) | unique')
           fi
 
           echo "targets=${TARGETS_JSON}" >> "$GITHUB_OUTPUT"
