@@ -1,0 +1,62 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "timezone": "Asia/Tokyo",
+  "prHourlyLimit": 0,
+  "platformAutomerge": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "kmyblue のバージョンファイルを監視",
+      "managerFilePatterns": [
+        "/^versions/(?:latest|prev)\\.txt$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>kb[0-9]+\\.[0-9]+(?:\\.[0-9]+)?-lts)\\s*$"
+      ],
+      "depNameTemplate": "kmycode/mastodon",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^kb(?<major>\\d+)\\.(?<minor>\\d+)(?:\\.(?<patch>\\d+))?-lts$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "最新系統はメジャーを含め自動マージ",
+      "matchFileNames": [
+        "versions/latest.txt"
+      ],
+      "matchDatasources": [
+        "github-releases"
+      ],
+      "matchPackageNames": [
+        "kmycode/mastodon"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "1つ前のメジャー系統を追従（メジャー繰り上げ時にワークフローが allowedVersions を自動更新）",
+      "matchFileNames": [
+        "versions/prev.txt"
+      ],
+      "matchDatasources": [
+        "github-releases"
+      ],
+      "matchPackageNames": [
+        "kmycode/mastodon"
+      ],
+      "allowedVersions": "/^kb25\\./",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    }
+  ]
+}

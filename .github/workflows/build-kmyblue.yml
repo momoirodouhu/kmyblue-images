@@ -1,0 +1,367 @@
+name: Build and Release kmyblue Images
+
+on:
+  pull_request:
+    paths:
+      - 'versions/*.txt'
+  push:
+    branches:
+      - main
+    paths:
+      - 'versions/*.txt'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '手動ビルドする本家 kmyblue のタグ名 (例: kb26.0-lts)'
+        required: true
+        type: string
+
+env:
+  REGISTRY: ghcr.io
+  UPSTREAM_REPO: kmycode/mastodon
+  MASTODON_UPSTREAM_REPO: mastodon/mastodon
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.detect.outputs.targets }}
+      latest_upstream_tag: ${{ steps.upstream.outputs.latest_tag }}
+      shift_prev: ${{ steps.detect.outputs.shift_prev }}
+      old_latest_ver: ${{ steps.detect.outputs.old_latest_ver }}
+      old_major: ${{ steps.detect.outputs.old_major }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect latest upstream kmyblue release
+        id: upstream
+        run: |
+          LATEST_TAG=$(curl -fsSL \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ env.UPSTREAM_REPO }}/releases?per_page=20" \
+            | jq -r '[.[] | select(.draft == false and .prerelease == false) | .tag_name]
+              | map({
+                  tag: .,
+                  ver: (capture("kb(?<maj>[0-9]+)\\.(?<min>[0-9]+)(?:\\.(?<pat>[0-9]+))?") // {maj:"0", min:"0", pat:"0"})
+                })
+              | sort_by([((.ver.maj // "0") | tonumber), ((.ver.min // "0") | tonumber), ((.ver.pat // "0") | tonumber)])
+              | last.tag')
+          echo "Detected latest upstream tag: ${LATEST_TAG}"
+          echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Detect target tags and major shift
+        id: detect
+        run: |
+          SHIFT_PREV="false"
+          OLD_LATEST_VER=""
+          OLD_MAJOR=""
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TARGETS_JSON=$(jq -nc --arg t "${{ inputs.tag_name }}" '[$t]')
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED_FILES=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'versions/*.txt')
+            TARGETS_JSON=$(for f in $CHANGED_FILES; do [ -f "$f" ] && tr -d '[:space:]' < "$f" && echo ""; done | jq -R . | jq -s 'map(select(length > 0)) | unique')
+          else
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD -- 'versions/*.txt')
+              if echo "$CHANGED_FILES" | grep -qx 'versions/latest.txt'; then
+                if git cat-file -e HEAD~1:versions/latest.txt 2>/dev/null; then
+                  OLD_LATEST_VER=$(git show HEAD~1:versions/latest.txt | tr -d '[:space:]')
+                  NEW_LATEST_VER=$(tr -d '[:space:]' < versions/latest.txt)
+                  OLD_MAJOR=$(echo "$OLD_LATEST_VER" | sed -nE 's/^kb([0-9]+)\..*/\1/p')
+                  NEW_MAJOR=$(echo "$NEW_LATEST_VER" | sed -nE 's/^kb([0-9]+)\..*/\1/p')
+                  if [ -n "$OLD_MAJOR" ] && [ -n "$NEW_MAJOR" ] && [ "$OLD_MAJOR" != "$NEW_MAJOR" ]; then
+                    SHIFT_PREV="true"
+                  fi
+                fi
+              fi
+            else
+              CHANGED_FILES=$(ls versions/*.txt 2>/dev/null || true)
+            fi
+            TARGETS_JSON=$(for f in $CHANGED_FILES; do [ -f "$f" ] && tr -d '[:space:]' < "$f" && echo ""; done | jq -R . | jq -s 'map(select(length > 0)) | unique')
+          fi
+
+          echo "targets=${TARGETS_JSON}" >> "$GITHUB_OUTPUT"
+          echo "shift_prev=${SHIFT_PREV}" >> "$GITHUB_OUTPUT"
+          echo "old_latest_ver=${OLD_LATEST_VER}" >> "$GITHUB_OUTPUT"
+          echo "old_major=${OLD_MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "Targets: ${TARGETS_JSON} (shift_prev=${SHIFT_PREV})"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.targets != '[]'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJson(needs.prepare.outputs.targets) }}
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+
+    steps:
+      - name: Checkout upstream kmyblue at ${{ matrix.tag }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ matrix.tag }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # PR 時: ローカルにロードしてビルド検証＆スモークテスト（GHCR へは push しない）
+      - name: Build and test main image (PR)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: local/kmyblue-main:test
+          cache-from: type=gha,scope=main-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=main-${{ matrix.arch }}
+
+      - name: Build and test streaming image (PR)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./streaming/Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: local/kmyblue-streaming:test
+          cache-from: type=gha,scope=streaming-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=streaming-${{ matrix.arch }}
+
+      - name: Run smoke tests (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          docker run --rm --entrypoint "" local/kmyblue-main:test ruby -v
+          docker run --rm --entrypoint "" local/kmyblue-main:test node -v
+          docker run --rm --entrypoint "" local/kmyblue-streaming:test node -v
+
+      # main push / workflow_dispatch 時: GHCR へダイジェストプッシュ
+      - name: Log in to Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push main image by digest (${{ matrix.arch }})
+        if: github.event_name != 'pull_request'
+        id: build-main
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=main-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=main-${{ matrix.arch }}
+
+      - name: Build and push streaming image by digest (${{ matrix.arch }})
+        if: github.event_name != 'pull_request'
+        id: build-streaming
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./streaming/Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-streaming,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=streaming-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=streaming-${{ matrix.arch }}
+
+      - name: Save image digests
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          echo -n "${{ steps.build-main.outputs.digest }}" > "/tmp/digests/main-${{ matrix.tag }}-${{ matrix.arch }}"
+          echo -n "${{ steps.build-streaming.outputs.digest }}" > "/tmp/digests/streaming-${{ matrix.tag }}-${{ matrix.arch }}"
+
+      - name: Upload image digests
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.tag }}-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [prepare, build]
+    if: github.event_name != 'pull_request' && needs.prepare.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download image digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          merge-multiple: true
+          path: /tmp/digests
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Create multi-arch manifests and GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGETS_JSON: ${{ needs.prepare.outputs.targets }}
+          LATEST_UPSTREAM_TAG: ${{ needs.prepare.outputs.latest_upstream_tag }}
+        run: |
+          for TAG in $(echo "$TARGETS_JSON" | jq -r '.[]'); do
+            echo "=== Processing ${TAG} ==="
+            SHORT_TAG=$(echo "$TAG" | sed -nE 's/^(kb[0-9]+\.[0-9]+).*/\1/p')
+
+            MAIN_TAGS=(-t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAG}")
+            STREAM_TAGS=(-t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-streaming:${TAG}")
+            if [ -n "$SHORT_TAG" ]; then
+              MAIN_TAGS+=(-t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${SHORT_TAG}")
+              STREAM_TAGS+=(-t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-streaming:${SHORT_TAG}")
+            fi
+            if [ "$TAG" = "$LATEST_UPSTREAM_TAG" ]; then
+              MAIN_TAGS+=(-t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest")
+              STREAM_TAGS+=(-t "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-streaming:latest")
+            fi
+
+            docker buildx imagetools create "${MAIN_TAGS[@]}" \
+              --annotation "index:org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+              "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@$(cat "/tmp/digests/main-${TAG}-amd64")" \
+              "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@$(cat "/tmp/digests/main-${TAG}-arm64")"
+
+            docker buildx imagetools create "${STREAM_TAGS[@]}" \
+              --annotation "index:org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+              "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-streaming@$(cat "/tmp/digests/streaming-${TAG}-amd64")" \
+              "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-streaming@$(cat "/tmp/digests/streaming-${TAG}-arm64")"
+
+            # 統合リリースノートの生成 (kmyblue + 本家 Mastodon)
+            NOTES_FILE="/tmp/release-notes-${TAG}.md"
+            KMY_BODY=$(gh api "repos/${{ env.UPSTREAM_REPO }}/releases/tags/${TAG}" --jq '.body // ""' 2>/dev/null || echo "")
+
+            {
+              echo "Built from [${{ env.UPSTREAM_REPO }}@${TAG}](https://github.com/${{ env.UPSTREAM_REPO }}/releases/tag/${TAG})."
+              echo ""
+              echo "### Images"
+              echo "- \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${TAG}\`"
+              echo "- \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-streaming:${TAG}\`"
+              echo ""
+              echo "---"
+              echo ""
+              if [ -n "$KMY_BODY" ]; then
+                echo "$KMY_BODY"
+              else
+                echo "(kmyblue のリリースノートが取得できませんでした)"
+              fi
+            } > "$NOTES_FILE"
+
+            # kmyblue リリース本文から本家 Mastodon タグを抽出して追記
+            MASTODON_TAGS=$(echo "$KMY_BODY" | grep -oE 'https://github\.com/mastodon/mastodon/releases/tag/v[0-9A-Za-z._-]+' | sed -E 's|.*/||' | awk '!seen[$0]++' || true)
+            if [ -n "$MASTODON_TAGS" ]; then
+              {
+                echo ""
+                echo "---"
+                echo ""
+                echo "## 本家 Mastodon リリースノート"
+              } >> "$NOTES_FILE"
+
+              for M_TAG in $MASTODON_TAGS; do
+                M_BODY=$(gh api "repos/${{ env.MASTODON_UPSTREAM_REPO }}/releases/tags/${M_TAG}" --jq '.body // ""' 2>/dev/null || echo "")
+                if [ -n "$M_BODY" ]; then
+                  {
+                    echo ""
+                    echo "<details>"
+                    echo "<summary>${{ env.MASTODON_UPSTREAM_REPO }} ${M_TAG}</summary>"
+                    echo ""
+                    echo "$M_BODY"
+                    echo ""
+                    echo "</details>"
+                  } >> "$NOTES_FILE"
+                fi
+              done
+            fi
+
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release edit "${TAG}" --notes-file "$NOTES_FILE"
+            else
+              gh release create "${TAG}" --title "${TAG}" --notes-file "$NOTES_FILE"
+            fi
+          done
+
+  shift-prev:
+    needs: [prepare, release]
+    if: github.event_name == 'push' && needs.prepare.outputs.shift_prev == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Shift prev version and Renovate allowedVersions
+        env:
+          OLD_LATEST_VER: ${{ needs.prepare.outputs.old_latest_ver }}
+          OLD_MAJOR: ${{ needs.prepare.outputs.old_major }}
+        run: |
+          printf '%s\n' "$OLD_LATEST_VER" > versions/prev.txt
+          NEW_REGEX="/^kb${OLD_MAJOR}\\./"
+          jq --arg regex "$NEW_REGEX" '
+            .packageRules |= map(
+              if (.matchFileNames // [] | index("versions/prev.txt")) then
+                .allowedVersions = $regex
+              else
+                .
+              end
+            )
+          ' renovate.json > renovate.json.tmp
+          mv renovate.json.tmp renovate.json
+
+      - name: Commit and push (or open PR if branch is protected)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD_LATEST_VER: ${{ needs.prepare.outputs.old_latest_ver }}
+          OLD_MAJOR: ${{ needs.prepare.outputs.old_major }}
+        run: |
+          if git diff --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add versions/prev.txt renovate.json
+          git commit -m "chore: shift prev-lts tracking to kb${OLD_MAJOR}.x (${OLD_LATEST_VER})"
+
+          if ! git push origin HEAD:main 2>/dev/null; then
+            BRANCH="chore/shift-prev-kb${OLD_MAJOR}"
+            git checkout -b "$BRANCH"
+            git push -u origin "$BRANCH" --force
+            gh pr create \
+              --title "chore: shift prev-lts tracking to kb${OLD_MAJOR}.x (${OLD_LATEST_VER})" \
+              --body "latest.txt のメジャー更新に伴い、prev.txt の追従対象を \`kb${OLD_MAJOR}.x\` (${OLD_LATEST_VER}) に繰り上げます。"
+          fi
