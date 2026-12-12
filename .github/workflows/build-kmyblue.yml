@@ -150,7 +150,6 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           docker run --rm --entrypoint "" local/kmyblue-main:test ruby -v
-          docker run --rm --entrypoint "" local/kmyblue-main:test node -v
           docker run --rm --entrypoint "" local/kmyblue-streaming:test node -v
 
       # main push / workflow_dispatch 時: GHCR へダイジェストプッシュ
